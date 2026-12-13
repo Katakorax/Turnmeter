@@ -45,3 +45,19 @@ func TestMenuWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenDisplay(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1K", 12500: "12.5K", 999999: "1M", 1234567: "1.23M", 1000000000: "1B"} {
+		if got := tokens(n); got != want {
+			t.Errorf("tokens(%d) = %s, want %s", n, got, want)
+		}
+	}
+	r := &sessionSummary{}
+	r.Input, r.Output = 1234567, 12500
+	for _, detail := range []bool{false, true} {
+		m := menu{rows: []*sessionSummary{r}, width: 72, height: 12, detail: detail}
+		if view := m.render(); !strings.Contains(view, "1.23M") || !strings.Contains(view, "12.5K") {
+			t.Fatal(view)
+		}
+	}
+}

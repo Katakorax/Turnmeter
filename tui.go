@@ -62,6 +62,22 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func tokens(n int64) string {
+	if n < 1000 {
+		return fmt.Sprint(n)
+	}
+	units := []string{"K", "M", "B"}
+	value := float64(n) / 1000
+	i := 0
+	// Promote values that round to 1000 at two decimal places.
+	for value >= 999.995 && i < len(units)-1 {
+		value /= 1000
+		i++
+	}
+	number := fmt.Sprintf("%.2f", value)
+	return strings.TrimRight(strings.TrimRight(number, "0"), ".") + units[i]
+}
+
 func metric(v *float64, scale float64, unit string) string {
 	if v == nil {
 		return "—"
@@ -95,17 +111,17 @@ func (m menu) render() string {
 		r := m.rows[m.pos]
 		lines = append(lines, r.Source+"  "+cleanID(r.Session),
 			fmt.Sprintf("记录  %d    无效行  %d", r.Count, r.Skipped),
-			fmt.Sprintf("输入  %d    输出  %d", r.Input, r.Output),
-			fmt.Sprintf("缓存读取  %d    写入  %d", r.Read, r.Write),
+			fmt.Sprintf("输入  %s    输出  %s", tokens(r.Input), tokens(r.Output)),
+			fmt.Sprintf("缓存读取  %s    写入  %s", tokens(r.Read), tokens(r.Write)),
 			"缓存命中率  "+metric(r.Hit, 100, "%"),
-			fmt.Sprintf("推理输出  %d", r.Reasoning),
+			fmt.Sprintf("推理输出  %s", tokens(r.Reasoning)),
 			fmt.Sprintf("平均 TTFT  %s    样本  %d", metric(r.Mean, 1, " ms"), r.TTFTCount),
 			"", "Esc 返回    q 退出")
 	} else {
 		wide := m.width >= 72
 		title := "  来源   会话            输入      命中"
 		if wide {
-			title += "       输出    TTFT(ms)"
+			title += "       输出  平均 TTFT(ms)"
 		}
 		lines = append(lines, title)
 		size := m.height - 5
@@ -114,9 +130,9 @@ func (m menu) render() string {
 			r := m.rows[i]
 			id := strings.TrimPrefix(cleanID(r.Session), "session_")
 			id = ansi.Truncate(id, 10, "…")
-			row := fmt.Sprintf("%-6s %-10s %11d %8s", r.Source, id, r.Input, metric(r.Hit, 100, "%"))
+			row := fmt.Sprintf("%-6s %-10s %11s %8s", r.Source, id, tokens(r.Input), metric(r.Hit, 100, "%"))
 			if wide {
-				row += fmt.Sprintf(" %10d %10s", r.Output, metric(r.Mean, 1, ""))
+				row += fmt.Sprintf(" %10s %10s", tokens(r.Output), metric(r.Mean, 1, ""))
 			}
 			if i == m.pos {
 				row = "\033[7m› " + row + "\033[0m"

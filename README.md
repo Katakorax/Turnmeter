@@ -31,6 +31,8 @@ mise exec -- go build -o usage-record .
 
 ## 口径
 
+终端菜单用 K、M、B 表示千、百万、十亿，最多保留两位小数。JSON 和 JSONL 保留原始 Token 数。会话平均 TTFT 按去重后有非负 TTFT 的模型步骤等权计算，包含 Kimi 子 Agent 的步骤。一次用户发言可能触发多步调用。
+
 - Codex 读取 event_msg.token_count 的 last_token_usage，以会话 ID 和 total_token_usage 的各项计数去重。缺失任一组计数时跳过。仅有累计快照时无法还原期间所有请求。不同会话复制的历史可能重复计入。
 - Kimi Code 读取 step.end，以会话、agent 和 messageId（缺失时用 uuid）去重。输入为 inputOther、inputCacheRead、inputCacheCreation 之和。
 - input_tokens 包含缓存读取和写入。cache_hit_rate 为总读取量除以总输入量，范围 0 到 1，分母为零时为 null。reasoning_output_tokens 只累计明确提供的值，不重复加到 output_tokens。
