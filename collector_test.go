@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -35,7 +37,7 @@ func TestKimi(t *testing.T) {
 }
 
 func TestSessionGroups(t *testing.T) {
-	c := collector{seen: map[string]bool{}, groups: map[sessionKey]*Summary{}}
+	c := collector{seen: map[string]bool{}, groups: map[sessionKey]*sessionSummary{}}
 	const step = `{"event":{"type":"step.end","uuid":"x","llmFirstTokenLatencyMs":50,"usage":{"inputOther":2,"inputCacheRead":8}}}`
 	for _, s := range []string{"a/main", "a/main", "a/sub", "b/main"} {
 		if err := c.scan("kimi", s, strings.NewReader(step)); err != nil {
@@ -47,5 +49,48 @@ func TestSessionGroups(t *testing.T) {
 	}
 	if len(c.rows) != 3 || c.rows[0].Count != 2 || c.rows[0].Input != 20 || *c.rows[0].Hit != 0.8 || c.rows[0].TTFTCount != 2 || c.rows[1].Count != 1 || c.rows[2].Session != "a" || c.rows[2].Skipped != 1 {
 		t.Fatal(c.groups)
+	}
+}
+
+func TestSessionActivity(t *testing.T) {
+	c := collector{seen: map[string]bool{}, groups: map[sessionKey]*sessionSummary{}}
+	const data = `{"type":"session_meta","timestamp":"2026-12-01T12:00:00Z","payload":{"id":"a","cwd":"/private/sample"}}
+{"type":"event_msg","timestamp":"2026-12-01T12:00:02Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":4,"cache_write_input_tokens":1},"total_token_usage":{"input_tokens":10}}}}
+{"type":"event_msg","timestamp":"2026-12-01T12:01:00Z","payload":{"type":"task_complete"}}
+{"type":"event_msg","timestamp":"2026-12-01T12:02:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10},"total_token_usage":{"input_tokens":10}}}}`
+	if err := c.scan("codex", "file", strings.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	c.finish()
+	r := c.rows[0]
+	if len(c.rows) != 1 || r.Project != "sample" || r.Count != 1 || r.Uncached != 5 || *r.DurationMS != 60000 || r.P50 != nil {
+		t.Fatal(r)
+	}
+}
+
+func TestKimiSessionMetadata(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "session_a", "agents", "main")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"type":"turn.prompt","time":1000}
+{"time":2000,"event":{"type":"step.end","uuid":"1","llmFirstTokenLatencyMs":50,"usage":{"inputOther":20}}}
+{"time":3000,"event":{"type":"step.end","uuid":"2","llmFirstTokenLatencyMs":150,"usage":{"inputOther":30}}}
+{"time":9000,"type":"changeNotifier.snapshot"}`
+	if err := os.WriteFile(filepath.Join(dir, "wire.jsonl"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "session_a", "state.json"), []byte(`{"cwd":"/private/demo","title":"secret"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := collector{seen: map[string]bool{}, groups: map[sessionKey]*sessionSummary{}}
+	if err := c.walk("kimi", root); err != nil {
+		t.Fatal(err)
+	}
+	c.finish()
+	r := c.rows[0]
+	if r.Project != "demo" || *r.DurationMS != 2000 || *r.P50 != 50 || *r.P95 != 150 || *r.Maximum != 150 || *r.Mean != 100 {
+		t.Fatal(r)
 	}
 }

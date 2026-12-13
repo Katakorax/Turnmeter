@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,7 +31,8 @@ type Record struct {
 }
 
 type Summary struct {
-	Count int `json:"records"`
+	Count    int   `json:"records"`
+	Uncached int64 `json:"uncached_input_tokens"`
 	Usage
 	TTFTCount int      `json:"ttft_samples"`
 	Mean      *float64 `json:"mean_ttft_ms"`
@@ -39,6 +42,7 @@ type Summary struct {
 
 func (s *Summary) add(r Record) {
 	s.Count++
+	s.Uncached += r.Input - r.Read - r.Write
 	s.Input += r.Input
 	s.Read += r.Read
 	s.Write += r.Write
@@ -58,11 +62,12 @@ func (s *Summary) add(r Record) {
 }
 
 type line struct {
-	Type, Timestamp string
-	Time            int64
-	Payload         struct {
-		Type, ID string
-		Info     *struct {
+	Type, Timestamp             string
+	Time                        int64
+	WorkspacePrimaryByWorkspace map[string]string
+	Payload                     struct {
+		Type, ID, Cwd string
+		Info          *struct {
 			Last  *Usage `json:"last_token_usage"`
 			Total *Usage `json:"total_token_usage"`
 		}
@@ -82,17 +87,22 @@ type sessionKey struct {
 type sessionSummary struct {
 	sessionKey
 	Summary
+	activity
+	P50     *float64 `json:"p50_ttft_ms"`
+	P95     *float64 `json:"p95_ttft_ms"`
+	Maximum *float64 `json:"max_ttft_ms"`
+	samples []float64
 }
 
 type collector struct {
-	groups  map[sessionKey]*Summary
+	groups  map[sessionKey]*sessionSummary
 	rows    []*sessionSummary
 	seen    map[string]bool
 	summary Summary
 	out     *json.Encoder
 }
 
-func (c *collector) group(src, session string) *Summary {
+func (c *collector) group(src, session string) *sessionSummary {
 	if src == "kimi" {
 		session, _, _ = strings.Cut(session, "/")
 	}
@@ -102,8 +112,57 @@ func (c *collector) group(src, session string) *Summary {
 	}
 	row := &sessionSummary{sessionKey: key}
 	c.rows = append(c.rows, row)
-	c.groups[key] = &row.Summary
-	return &row.Summary
+	c.groups[key] = row
+	return row
+}
+
+func (c *collector) finish() {
+	c.rows = slices.DeleteFunc(c.rows, func(r *sessionSummary) bool { return r.Count == 0 && r.Skipped == 0 })
+	for _, r := range c.rows {
+		r.P50, r.P95, r.Maximum = ttftStats(r.samples)
+		r.samples = nil
+	}
+}
+
+// Ignore background snapshots and repeated token notifications. Accepted usage
+// records contribute their timestamp only after deduplication.
+func (c *collector) observe(src, session string, l *line) {
+	if src == "codex" {
+		p := l.Payload
+		switch l.Type {
+		case "session_meta", "turn_context":
+		case "response_item":
+			if p.Type != "message" && p.Type != "function_call" && p.Type != "function_call_output" {
+				return
+			}
+		case "event_msg":
+			switch p.Type {
+			case "task_started", "task_complete", "user_message", "agent_message", "turn_aborted":
+			default:
+				return
+			}
+		default:
+			return
+		}
+		t, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+		c.group(src, session).observe(t, p.Cwd)
+		return
+	}
+	if len(l.WorkspacePrimaryByWorkspace) > 0 {
+		keys := slices.Sorted(maps.Keys(l.WorkspacePrimaryByWorkspace))
+		row := c.group(src, session)
+		if row.Project == "" {
+			for _, key := range keys {
+				if cwd := l.WorkspacePrimaryByWorkspace[key]; cwd != "" {
+					row.Project = filepath.Base(cwd)
+					break
+				}
+			}
+		}
+	}
+	if l.Time > 0 && (l.Type == "turn.prompt" || l.Type == "turn.ended" || l.Event.Type == "step.begin" || l.Event.Type == "content.part" || l.Event.Type == "tool.result") {
+		c.group(src, session).observe(time.UnixMilli(l.Time).UTC(), "")
+	}
 }
 
 func (c *collector) skip(src, session string) {
@@ -122,14 +181,16 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 			c.skip(src, session)
 			continue
 		}
+		if src == "codex" && l.Type == "session_meta" && l.Payload.ID != "" {
+			session = l.Payload.ID
+		}
+		if c.groups != nil {
+			c.observe(src, session, &l)
+		}
 		var key string
 		r := Record{Source: src, Session: session, Timestamp: l.Timestamp}
 		if src == "codex" {
 			p := l.Payload
-			if l.Type == "session_meta" && p.ID != "" {
-				session = p.ID
-				continue
-			}
 			if l.Type != "event_msg" || p.Type != "token_count" || p.Info == nil {
 				continue
 			}
@@ -162,7 +223,9 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 			if r.TTFT != nil && *r.TTFT < 0 {
 				r.TTFT = nil
 			}
-			r.Timestamp = time.UnixMilli(l.Time).UTC().Format(time.RFC3339Nano)
+			if l.Time > 0 {
+				r.Timestamp = time.UnixMilli(l.Time).UTC().Format(time.RFC3339Nano)
+			}
 		}
 		if r.Input < 0 || r.Read < 0 || r.Write < 0 || r.Output < 0 || r.Read+r.Write > r.Input {
 			c.skip(src, session)
@@ -175,7 +238,13 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 		c.seen[id] = true
 		c.summary.add(r)
 		if c.groups != nil {
-			c.group(src, session).add(r)
+			row := c.group(src, session)
+			row.add(r)
+			t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
+			row.observe(t, "")
+			if r.TTFT != nil {
+				row.samples = append(row.samples, *r.TTFT)
+			}
 		}
 		if c.out != nil {
 			if err := c.out.Encode(r); err != nil {
@@ -184,6 +253,26 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 		}
 	}
 	return scanner.Err()
+}
+
+// Older Kimi wire logs may omit workspace snapshots. The state file is
+// optional and can be mid-write while the client is running.
+func kimiProject(dir string) string {
+	path := filepath.Join(dir, "state.json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var metadata struct{ Cwd string }
+	if json.NewDecoder(io.LimitReader(f, 8<<20)).Decode(&metadata) != nil || metadata.Cwd == "" {
+		return ""
+	}
+	return filepath.Base(metadata.Cwd)
 }
 
 func (c *collector) walk(src, root string) error {
@@ -203,7 +292,14 @@ func (c *collector) walk(src, root string) error {
 			session = filepath.Base(dir)
 			parent := filepath.Dir(dir)
 			if filepath.Base(parent) == "agents" {
-				session = filepath.Base(filepath.Dir(parent)) + "/" + session
+				rootDir := filepath.Dir(parent)
+				session = filepath.Base(rootDir) + "/" + session
+				if c.groups != nil && strings.HasPrefix(filepath.Base(rootDir), "session_") {
+					row := c.group(src, session)
+					if row.Project == "" {
+						row.Project = kimiProject(rootDir)
+					}
+				}
 			}
 		}
 		f, err := os.Open(path)

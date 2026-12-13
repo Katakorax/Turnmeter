@@ -30,7 +30,7 @@ func run() error {
 	enc := json.NewEncoder(os.Stdout)
 	c := collector{seen: map[string]bool{}}
 	if *bySession || *tui {
-		c.groups = make(map[sessionKey]*Summary)
+		c.groups = make(map[sessionKey]*sessionSummary)
 		c.rows = []*sessionSummary{}
 	} else if *details {
 		c.out = enc
@@ -47,6 +47,7 @@ func run() error {
 		}
 	}
 	if *bySession || *tui {
+		c.finish()
 		if *tui {
 			return browse(c.rows)
 		}
