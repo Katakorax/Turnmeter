@@ -25,8 +25,10 @@ type Usage struct {
 type Record struct {
 	Source    string `json:"source"`
 	Session   string `json:"session"`
+	TurnID    string `json:"turn_id,omitempty"`
 	Timestamp string `json:"timestamp"`
 	Usage
+	grokDetails
 	TTFT *float64 `json:"ttft_ms"`
 }
 
@@ -91,6 +93,7 @@ type sessionSummary struct {
 	P50     *float64 `json:"p50_ttft_ms"`
 	P95     *float64 `json:"p95_ttft_ms"`
 	Maximum *float64 `json:"max_ttft_ms"`
+	grokDetails
 	samples []float64
 }
 
@@ -227,32 +230,43 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 				r.Timestamp = time.UnixMilli(l.Time).UTC().Format(time.RFC3339Nano)
 			}
 		}
-		if r.Input < 0 || r.Read < 0 || r.Write < 0 || r.Output < 0 || r.Read+r.Write > r.Input {
-			c.skip(src, session)
-			continue
-		}
-		id := src + "\x00" + session + "\x00" + key
-		if c.seen[id] {
-			continue
-		}
-		c.seen[id] = true
-		c.summary.add(r)
-		if c.groups != nil {
-			row := c.group(src, session)
-			row.add(r)
-			t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
-			row.observe(t, "")
-			if r.TTFT != nil {
-				row.samples = append(row.samples, *r.TTFT)
-			}
-		}
-		if c.out != nil {
-			if err := c.out.Encode(r); err != nil {
-				return err
-			}
+		if err := c.record(r, key); err != nil {
+			return err
 		}
 	}
 	return scanner.Err()
+}
+
+func (c *collector) record(r Record, key string) error {
+	src, session := r.Source, r.Session
+	if r.Input < 0 || r.Read < 0 || r.Write < 0 || r.Output < 0 || r.Read+r.Write > r.Input {
+		c.skip(src, session)
+		return nil
+	}
+	id := src + "\x00" + session + "\x00" + key
+	if c.seen[id] {
+		return nil
+	}
+	c.seen[id] = true
+	c.summary.add(r)
+	if c.groups != nil {
+		row := c.group(src, session)
+		row.add(r)
+		if src == "grok" {
+			row.grokDetails.merge(r.grokDetails)
+		}
+		t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
+		row.observe(t, "")
+		if r.TTFT != nil {
+			row.samples = append(row.samples, *r.TTFT)
+		}
+	}
+	if c.out != nil {
+		if err := c.out.Encode(r); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Older Kimi wire logs may omit workspace snapshots. The state file is
@@ -279,6 +293,12 @@ func (c *collector) walk(src, root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if src == "grok" {
+			if d.Type().IsRegular() && d.Name() == "usage.json" {
+				return c.readGrok(path)
+			}
+			return nil
 		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".jsonl") {
 			return nil

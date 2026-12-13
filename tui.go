@@ -10,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var sources = []string{"", "codex", "kimi"}
+var sources = []string{"", "codex", "kimi", "grok"}
 
 type menu struct {
 	all, rows               []*sessionSummary
@@ -238,14 +238,17 @@ func (m menu) render() string {
 		}
 		return strings.Join(append(lines, "", "↑↓ 选择   Enter 确认   Esc 返回"), "\n")
 	}
-	tabs := []string{"全部", "Codex", "Kimi"}
+	tabs := []string{"全部", "Codex", "Kimi", "Grok"}
 	tabs[m.tab] = "[" + tabs[m.tab] + "]"
 	header := fmt.Sprintf("\033[1;36mUsage Record\033[0m   %s   %d 会话", strings.Join(tabs, "  "), len(m.rows))
 	lines := []string{header}
 	if m.detail {
 		r := m.rows[m.pos]
+		if r.Source == "grok" {
+			lines[0] = fmt.Sprintf("Grok Build   %d 轮   %d 次模型调用", r.TurnCount, r.ModelCalls)
+		}
 		lines = append(lines, r.Source+"  "+cleanID(r.Session),
-			"项目  "+cleanID(r.Project),
+			"项目  "+cleanID(r.Project+"  "+r.Model),
 			"开始  "+date(r.StartedAt, true),
 			"活跃  "+date(r.LastActivityAt, true)+"   跨度 "+span(r.DurationMS),
 			fmt.Sprintf("记录 %d   无效行 %d   命中率 %s", r.Count, r.Skipped, metric(r.Hit, 100, "%")),

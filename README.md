@@ -1,6 +1,6 @@
 # usage-record
 
-在终端里按会话查看 Codex 和 Kimi Code 的 Token 用量、缓存命中率和首 Token 延迟（TTFT）。程序只读本地会话日志，运行时无需代理或网络，也无需修改 gateway。
+在终端里按会话查看 Codex、Kimi Code 和 Grok Build 的 Token 用量、缓存命中率和首 Token 延迟（TTFT）。程序只读本地会话日志，运行时无需代理或网络，也无需修改 gateway。
 
 ## 快速开始
 
@@ -16,7 +16,7 @@ mise exec -- go build -o usage-record .
 
 | 按键 | 操作 |
 | --- | --- |
-| Tab 或 ← → | 切换全部、Codex、Kimi |
+| Tab 或 ← → | 切换全部、Codex、Kimi、Grok |
 | ↑ ↓ 或 j/k | 选择会话或排序字段 |
 | s | 打开排序菜单，Enter 应用，Esc 取消 |
 | r | 反转排序方向，缺失值始终排在最后 |
@@ -27,18 +27,25 @@ mise exec -- go build -o usage-record .
 
 ## 扫描和导出
 
-默认扫描 `~/.codex/sessions` 下的 JSONL 和 `~/.kimi-code/sessions` 下的 `wire.jsonl`。两个路径参数都接受目录或单个文件，传空字符串可关闭对应来源。不存在的默认目录会自动跳过。
+默认扫描 `~/.codex/sessions` 下的 JSONL、`~/.kimi-code/sessions` 下的 `wire.jsonl` 和 `~/.grok/agent-host/sessions` 下的 `usage.json`。三个路径参数都接受目录或单个文件，传空字符串可关闭对应来源。不存在的默认目录会自动跳过。
 
 ```sh
 ./usage-record                         # 整体汇总
 ./usage-record -by-session             # 每个会话一个对象，输出 JSON 数组
 ./usage-record -by-session -jsonl      # 每行一个会话
 ./usage-record -jsonl > usage.jsonl    # 每行一条用量记录
-./usage-record -kimi ''                # 只读 Codex
-./usage-record -codex ''               # 只读 Kimi
+./usage-record -kimi '' -grok ''       # 只读 Codex
+./usage-record -codex '' -grok ''      # 只读 Kimi
+./usage-record -codex '' -kimi ''      # 只读 Grok Build
 ```
 
 每次启动全量扫描，重新启动可刷新菜单。导出时请覆盖旧快照，输出文件放在扫描目录外。明细包含会话标识和事件时间，不输出消息正文。活动文件尾部的不完整 JSON 会计入 `invalid_lines`，下次扫描重读。单行上限为 128 MiB。
+
+## Grok Build
+
+只读取本地 `usage.json` 和可选的 `meta.json`。按会话 ID 与轮次 ID 去重，缺少轮次 ID 时使用轮次编号。每轮一条记录。没有逐轮数据时只使用一条会话汇总记录，避免重复累加。开始时间和项目来自元数据，最后活动取轮次结束时间，汇总回退时取用量更新时间。
+
+逐轮和按会话导出包含可用的模型名、`model_calls`、`turn_count` 和分模型用量 `model_usage`。一轮可能调用模型多次。历史用量文件没有 TTFT，显示为 —。不读取旧版 Cursor 数据，也不连接账户接口。
 
 ## 会话时间与项目
 

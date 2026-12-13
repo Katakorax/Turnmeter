@@ -28,6 +28,10 @@ func TestMenu(t *testing.T) {
 		t.Fatal(m.render())
 	}
 	press(tea.KeyTab)
+	if sources[m.tab] != "grok" {
+		t.Fatal(m.tab)
+	}
+	press(tea.KeyTab)
 	if len(m.rows) != 2 {
 		t.Fatal(m)
 	}

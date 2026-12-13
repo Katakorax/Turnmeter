@@ -15,6 +15,7 @@ func run() error {
 	}
 	codex := flag.String("codex", filepath.Join(home, ".codex/sessions"), "Codex directory or file, empty disables")
 	kimi := flag.String("kimi", filepath.Join(home, ".kimi-code/sessions"), "Kimi sessions directory or wire.jsonl, empty disables")
+	grok := flag.String("grok", filepath.Join(home, ".grok/agent-host/sessions"), "Grok Build directory or usage.json, empty disables")
 	details := flag.Bool("jsonl", false, "emit one record or session per line")
 	bySession := flag.Bool("by-session", false, "group usage by source and session")
 	tui := flag.Bool("tui", false, "browse session metrics interactively")
@@ -35,7 +36,7 @@ func run() error {
 	} else if *details {
 		c.out = enc
 	}
-	for _, item := range []struct{ name, path string }{{"codex", *codex}, {"kimi", *kimi}} {
+	for _, item := range []struct{ name, path string }{{"codex", *codex}, {"kimi", *kimi}, {"grok", *grok}} {
 		if item.path == "" {
 			continue
 		}
