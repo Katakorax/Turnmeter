@@ -28,7 +28,7 @@ type Record struct {
 	TurnID    string `json:"turn_id,omitempty"`
 	Timestamp string `json:"timestamp"`
 	Usage
-	grokDetails
+	modelDetails
 	TTFT *float64 `json:"ttft_ms"`
 }
 
@@ -65,11 +65,13 @@ func (s *Summary) add(r Record) {
 
 type line struct {
 	Type, Timestamp             string
+	Model, AgentID, UsageScope  string
+	Usage                       *kimiUsage
 	Time                        int64
 	WorkspacePrimaryByWorkspace map[string]string
 	Payload                     struct {
-		Type, ID, Cwd string
-		Info          *struct {
+		Type, ID, Cwd, Model string
+		Info                 *struct {
 			Last  *Usage `json:"last_token_usage"`
 			Total *Usage `json:"total_token_usage"`
 		}
@@ -77,7 +79,7 @@ type line struct {
 	Event struct {
 		Type, UUID, MessageID  string
 		LLMFirstTokenLatencyMs *float64
-		Usage                  *struct{ InputOther, InputCacheRead, InputCacheCreation, Output int64 }
+		Usage                  *kimiUsage
 	}
 }
 
@@ -93,7 +95,7 @@ type sessionSummary struct {
 	P50     *float64 `json:"p50_ttft_ms"`
 	P95     *float64 `json:"p95_ttft_ms"`
 	Maximum *float64 `json:"max_ttft_ms"`
-	grokDetails
+	modelDetails
 	samples []float64
 }
 
@@ -176,11 +178,13 @@ func (c *collector) skip(src, session string) {
 }
 
 func (c *collector) scan(src, session string, f io.Reader) error {
+	var models modelContext
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(nil, 128<<20)
 	for scanner.Scan() {
 		var l line
 		if json.Unmarshal(scanner.Bytes(), &l) != nil {
+			models = modelContext{}
 			c.skip(src, session)
 			continue
 		}
@@ -190,6 +194,7 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 		if c.groups != nil {
 			c.observe(src, session, &l)
 		}
+		model := models.observe(src, &l)
 		var key string
 		r := Record{Source: src, Session: session, Timestamp: l.Timestamp}
 		if src == "codex" {
@@ -230,6 +235,7 @@ func (c *collector) scan(src, session string, f io.Reader) error {
 				r.Timestamp = time.UnixMilli(l.Time).UTC().Format(time.RFC3339Nano)
 			}
 		}
+		r.Model = model
 		if err := c.record(r, key); err != nil {
 			return err
 		}
@@ -253,7 +259,9 @@ func (c *collector) record(r Record, key string) error {
 		row := c.group(src, session)
 		row.add(r)
 		if src == "grok" {
-			row.grokDetails.merge(r.grokDetails)
+			row.modelDetails.merge(r.modelDetails)
+		} else {
+			row.addModelSample(r)
 		}
 		t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
 		row.observe(t, "")

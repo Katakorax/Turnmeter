@@ -41,6 +41,14 @@ mise exec -- go build -o usage-record .
 
 每次启动全量扫描，重新启动可刷新菜单。导出时请覆盖旧快照，输出文件放在扫描目录外。明细包含会话标识和事件时间，不输出消息正文。活动文件尾部的不完整 JSON 会计入 `invalid_lines`，下次扫描重读。单行上限为 128 MiB。
 
+## 模型采集
+
+`-jsonl` 明细的 `model` 表示日志中可确认的模型，无法判断时省略。使用 `-by-session` 查看每个会话的 `model_usage`，包含各模型的输入、输出、缓存读写、推理 Token 和调用次数。多种归属以 `mixed` 表示，未识别的用量单独归入 `unknown`，以便与会话总量核对。
+
+- Codex 使用当前轮次最近的 `turn_context.payload.model`。自动路由时，只能确认客户端记录的模型名。
+- Kimi 使用同一步骤内唯一的 `usage.record`，要求 Agent 和四项 Token 数均与 `step.end` 一致。忽略会话级汇总。计量和 TTFT 仍取自 `step.end`。
+- Codex 和 Kimi 的 `model_calls` 按去重后的用量记录数估算，Grok Build 使用客户端提供的调用次数。
+
 ## Grok Build
 
 只读取本地 `usage.json` 和可选的 `meta.json`。按会话 ID 与轮次 ID 去重，缺少轮次 ID 时使用轮次编号。每轮一条记录。没有逐轮数据时只使用一条会话汇总记录，避免重复累加。开始时间和项目来自元数据，最后活动取轮次结束时间，汇总回退时取用量更新时间。

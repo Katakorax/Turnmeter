@@ -8,41 +8,6 @@ import (
 	"time"
 )
 
-type modelUsage struct {
-	Usage
-	Calls int64 `json:"model_calls"`
-}
-
-type grokDetails struct {
-	Model      string                `json:"model,omitempty"`
-	TurnCount  int64                 `json:"turn_count,omitempty"`
-	ModelCalls int64                 `json:"model_calls,omitempty"`
-	Models     map[string]modelUsage `json:"model_usage,omitempty"`
-}
-
-func (d *grokDetails) merge(other grokDetails) {
-	d.TurnCount += other.TurnCount
-	d.ModelCalls += other.ModelCalls
-	if d.Model == "" {
-		d.Model = other.Model
-	} else if other.Model != "" && other.Model != d.Model {
-		d.Model = "mixed"
-	}
-	for name, v := range other.Models {
-		if d.Models == nil {
-			d.Models = make(map[string]modelUsage)
-		}
-		m := d.Models[name]
-		m.Input += v.Input
-		m.Output += v.Output
-		m.Read += v.Read
-		m.Write += v.Write
-		m.Reasoning += v.Reasoning
-		m.Calls += v.Calls
-		d.Models[name] = m
-	}
-}
-
 type grokCounts struct {
 	InputTokens, OutputTokens, CachedReadTokens, CacheCreationTokens, ReasoningTokens, ModelCalls int64
 }

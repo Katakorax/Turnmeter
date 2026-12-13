@@ -80,7 +80,7 @@ func TestGrokIntegration(t *testing.T) {
 	}
 	row := c.rows[0]
 	if row.TurnCount != 2 || row.ModelCalls != 3 || row.Model != "demo" || row.Models["demo"].Input != 100 || row.Models["demo"].Calls != 3 {
-		t.Fatal(row.grokDetails)
+		t.Fatal(row.modelDetails)
 	}
 	if row.Source != "grok" || row.Session != "grok-session-1" {
 		t.Fatalf("session key = %+v, want grok/grok-session-1", row.sessionKey)
