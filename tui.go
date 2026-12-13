@@ -2,8 +2,8 @@ package main
 
 import (
 	"fmt"
-	"sort"
 	"strings"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -15,12 +15,14 @@ var sources = []string{"", "codex", "kimi"}
 type menu struct {
 	all, rows               []*sessionSummary
 	tab, pos, width, height int
-	detail                  bool
+	detail, sorting, asc    bool
+	order, choice           int
 }
 
 func browse(rows []*sessionSummary) error {
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Input > rows[j].Input })
-	_, err := tea.NewProgram(menu{all: rows, rows: rows, width: 80, height: 24}).Run()
+	m := menu{all: rows, rows: rows, width: 80, height: 24}
+	m.reorder()
+	_, err := tea.NewProgram(m).Run()
 	return err
 }
 
@@ -30,7 +32,35 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = k.Width, k.Height
 	case tea.KeyPressMsg:
-		switch k.String() {
+		key := k.String()
+		if m.sorting {
+			switch key {
+			case "q", "ctrl+c":
+				return m, tea.Quit
+			case "esc", "backspace", "s":
+				m.sorting = false
+			case "up", "k":
+				m.choice = (m.choice + len(orders) - 1) % len(orders)
+			case "down", "j":
+				m.choice = (m.choice + 1) % len(orders)
+			case "enter":
+				m.order = m.choice
+				m.sorting = false
+				m.reorder()
+			}
+			return m, nil
+		}
+		switch key {
+		case "s":
+			if !m.detail {
+				m.sorting = true
+				m.choice = m.order
+			}
+		case "r":
+			if !m.detail {
+				m.asc = !m.asc
+				m.reorder()
+			}
 		case "q", "ctrl+c":
 			return m, tea.Quit
 		case "esc", "backspace":
@@ -57,6 +87,7 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.rows = append(m.rows, r)
 				}
 			}
+			m.reorder()
 		}
 	}
 	return m, nil
@@ -100,40 +131,140 @@ func (m menu) View() tea.View {
 	return v
 }
 
+func date(t *time.Time, full bool) string {
+	if t == nil {
+		return "—"
+	}
+	if full {
+		return t.Local().Format("2006-01-02 15:04:05")
+	}
+	return t.Local().Format("01-02 15:04")
+}
+
+func span(ms *int64) string {
+	if ms == nil {
+		return "—"
+	}
+	s := *ms / 1000
+	switch {
+	case s >= 86400:
+		return fmt.Sprintf("%dd%02dh", s/86400, s/3600%24)
+	case s >= 3600:
+		return fmt.Sprintf("%dh%02dm", s/3600, s/60%60)
+	case s >= 60:
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	default:
+		return fmt.Sprintf("%ds", s)
+	}
+}
+
+func cell(s string, width int) string {
+	s = ansi.Truncate(s, width, "…")
+	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
+}
+
+func (m menu) tableRow(r *sessionSummary) string {
+	fields := []string{"来源", "项目/会话", "最近活跃", "跨度", "输入", "输出", "平均 TTFT(ms)", "命中率", "记录", "开始时间", "会话 ID"}
+	if r != nil {
+		id := strings.TrimPrefix(cleanID(r.Session), "session_")
+		project := cleanID(r.Project)
+		if project == "" {
+			project = id
+		}
+		fields = []string{r.Source, project, date(r.LastActivityAt, false), span(r.DurationMS), tokens(r.Input), tokens(r.Output), metric(r.Mean, 1, ""), metric(r.Hit, 100, "%"), fmt.Sprint(r.Count), date(r.StartedAt, false), id}
+	}
+	widths := []int{5, 10, 11, 6, 8, 8, 13, 7, 6, 11, 10}
+	n := 5
+	if m.width >= 72 {
+		n = 7
+	}
+	if m.width >= 80 {
+		n = 8
+	}
+	if m.width >= 88 {
+		n = 9
+	}
+	if m.width >= 100 {
+		n = 10
+	}
+	if m.width >= 112 {
+		n = 11
+	}
+	// Keep the selected metric visible even on narrow terminals.
+	switch {
+	case m.order == 1 && n < 10:
+		fields[2] = fields[9]
+	case m.order == 3 && n < 9:
+		fields[4] = fields[8]
+	case m.order == 5 && n < 6:
+		fields[4] = fields[5]
+	case m.order == 6:
+		fields[4] = "未缓存"
+		if r != nil {
+			fields[4] = tokens(r.Uncached)
+		}
+	case m.order == 7 && n < 8:
+		fields[4] = fields[7]
+	case m.order == 8 && n < 7:
+		fields[4] = "TTFT(ms)"
+		if r != nil {
+			fields[4] = fields[6]
+		}
+	}
+	used := 1
+	for _, w := range widths[:n] {
+		used += w + 1
+	}
+	widths[1] += min(16, m.width-used)
+	for i, w := range widths[:n] {
+		fields[i] = cell(fields[i], w)
+	}
+	return strings.TrimRight(strings.Join(fields[:n], " "), " ")
+}
+
 func (m menu) render() string {
 	if m.width < 48 || m.height < 12 {
 		return "请将终端放大到 48×12 以上 · q 退出"
 	}
+	if m.sorting {
+		lines := []string{"排序字段"}
+		for i, name := range orders {
+			if i == m.choice {
+				name = "› " + name
+			} else {
+				name = "  " + name
+			}
+			lines = append(lines, name)
+		}
+		return strings.Join(append(lines, "", "↑↓ 选择   Enter 确认   Esc 返回"), "\n")
+	}
 	tabs := []string{"全部", "Codex", "Kimi"}
 	tabs[m.tab] = "[" + tabs[m.tab] + "]"
-	lines := []string{fmt.Sprintf("\033[1;36mUsage Record\033[0m   %s   %d 会话", strings.Join(tabs, "  "), len(m.rows)), ""}
+	header := fmt.Sprintf("\033[1;36mUsage Record\033[0m   %s   %d 会话", strings.Join(tabs, "  "), len(m.rows))
+	lines := []string{header}
 	if m.detail {
 		r := m.rows[m.pos]
 		lines = append(lines, r.Source+"  "+cleanID(r.Session),
-			fmt.Sprintf("记录  %d    无效行  %d", r.Count, r.Skipped),
-			fmt.Sprintf("输入  %s    输出  %s", tokens(r.Input), tokens(r.Output)),
-			fmt.Sprintf("缓存读取  %s    写入  %s", tokens(r.Read), tokens(r.Write)),
-			"缓存命中率  "+metric(r.Hit, 100, "%"),
-			fmt.Sprintf("推理输出  %s", tokens(r.Reasoning)),
-			fmt.Sprintf("平均 TTFT  %s    样本  %d", metric(r.Mean, 1, " ms"), r.TTFTCount),
-			"", "Esc 返回    q 退出")
+			"项目  "+cleanID(r.Project),
+			"开始  "+date(r.StartedAt, true),
+			"活跃  "+date(r.LastActivityAt, true)+"   跨度 "+span(r.DurationMS),
+			fmt.Sprintf("记录 %d   无效行 %d   命中率 %s", r.Count, r.Skipped, metric(r.Hit, 100, "%")),
+			fmt.Sprintf("输入 %s   输出 %s   推理 %s", tokens(r.Input), tokens(r.Output), tokens(r.Reasoning)),
+			fmt.Sprintf("缓存读取 %s   写入 %s", tokens(r.Read), tokens(r.Write)),
+			"未缓存输入 "+tokens(r.Uncached),
+			fmt.Sprintf("平均 TTFT %s   样本 %d", metric(r.Mean, 1, " ms"), r.TTFTCount),
+			fmt.Sprintf("ms  P50 %s  P95 %s  最大 %s", metric(r.P50, 1, ""), metric(r.P95, 1, ""), metric(r.Maximum, 1, "")),
+			"Esc 返回    q 退出")
 	} else {
-		wide := m.width >= 72
-		title := "  来源   会话            输入      命中"
-		if wide {
-			title += "       输出  平均 TTFT(ms)"
+		arrow := "↓"
+		if m.asc {
+			arrow = "↑"
 		}
-		lines = append(lines, title)
+		lines = append(lines, "排序  "+orders[m.order]+" "+arrow, "  "+m.tableRow(nil))
 		size := m.height - 5
 		start := m.pos / size * size
 		for i := start; i < min(start+size, len(m.rows)); i++ {
-			r := m.rows[i]
-			id := strings.TrimPrefix(cleanID(r.Session), "session_")
-			id = ansi.Truncate(id, 10, "…")
-			row := fmt.Sprintf("%-6s %-10s %11s %8s", r.Source, id, tokens(r.Input), metric(r.Hit, 100, "%"))
-			if wide {
-				row += fmt.Sprintf(" %10s %10s", tokens(r.Output), metric(r.Mean, 1, ""))
-			}
+			row := m.tableRow(m.rows[i])
 			if i == m.pos {
 				row = "\033[7m› " + row + "\033[0m"
 			} else {
@@ -146,7 +277,7 @@ func (m menu) render() string {
 		} else if len(m.rows) == 0 {
 			lines = append(lines, "当前来源暂无会话，按 Tab 切换来源")
 		}
-		lines = append(lines, "", "↑↓ 选择  Tab 来源  Enter 详情  q 退出")
+		lines = append(lines, "", "↑↓选  Tab来源  s排序  r反转  Enter详情  q退出")
 	}
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")

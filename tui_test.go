@@ -5,6 +5,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMenu(t *testing.T) {
@@ -58,6 +59,37 @@ func TestTokenDisplay(t *testing.T) {
 		m := menu{rows: []*sessionSummary{r}, width: 72, height: 12, detail: detail}
 		if view := m.render(); !strings.Contains(view, "1.23M") || !strings.Contains(view, "12.5K") {
 			t.Fatal(view)
+		}
+	}
+}
+
+func TestSortMenu(t *testing.T) {
+	a, b, unknown := &sessionSummary{}, &sessionSummary{}, &sessionSummary{}
+	a.observe(time.Unix(100, 0), "")
+	b.observe(time.Unix(200, 0), "")
+	rows := []*sessionSummary{unknown, a, b}
+	m := menu{all: rows, rows: rows, width: 112, height: 15}
+	m.reorder()
+	if m.rows[0] != b || m.rows[2] != unknown {
+		t.Fatal("latest first")
+	}
+	press := func(code rune) { next, _ := m.Update(tea.KeyPressMsg{Code: code}); m = next.(menu) }
+	press('r')
+	if m.rows[0] != a || m.rows[2] != unknown {
+		t.Fatal("missing timestamp must remain last")
+	}
+	press('s')
+	press(tea.KeyUp)
+	press(tea.KeyEnter)
+	if m.sorting || m.order != 8 {
+		t.Fatal("expected TTFT sort")
+	}
+	for _, width := range []int{48, 72, 96, 112, 144} {
+		m.width = width
+		for _, line := range strings.Split(m.render(), "\n") {
+			if ansi.StringWidth(line) > width {
+				t.Fatal(line)
+			}
 		}
 	}
 }
