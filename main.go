@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func run() error {
@@ -30,6 +31,9 @@ func run() error {
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	enc := json.NewEncoder(os.Stdout)
 	c := collector{seen: map[string]bool{}}
+	if *tui {
+		c.periods = newPeriodReport(time.Now())
+	}
 	if *bySession || *tui {
 		c.groups = make(map[sessionKey]*sessionSummary)
 		c.rows = []*sessionSummary{}
@@ -50,7 +54,7 @@ func run() error {
 	if *bySession || *tui {
 		c.finish()
 		if *tui {
-			return browse(c.rows)
+			return browse(c.rows, c.periods)
 		}
 		if !*details {
 			return enc.Encode(c.rows)

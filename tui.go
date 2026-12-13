@@ -15,6 +15,9 @@ var sources = []string{"", "codex", "kimi", "grok"}
 
 type menu struct {
 	columnState
+	periods                 *periodReport
+	overview                bool
+	scroll                  int
 	showingModels           bool
 	modelPos                int
 	all, rows               []*sessionSummary
@@ -23,8 +26,8 @@ type menu struct {
 	order, choice           int
 }
 
-func browse(rows []*sessionSummary) error {
-	m := menu{all: rows, rows: rows, width: 80, height: 24}
+func browse(rows []*sessionSummary, periods *periodReport) error {
+	m := menu{periods: periods, all: rows, rows: rows, width: 80, height: 24}
 	m.initColumns()
 	m.reorder()
 	_, err := tea.NewProgram(m).Run()
@@ -42,6 +45,21 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		key := k.String()
+		if m.overview {
+			switch key {
+			case "q", "ctrl+c":
+				return m, tea.Quit
+			case "p", "esc", "backspace":
+				m.overview = false
+			case "down", "j":
+				m.scroll = min(m.scroll+1, m.maxScroll())
+			case "up", "k":
+				m.scroll = max(0, m.scroll-1)
+			case "tab", "right", "left":
+				m.switchSource(key)
+			}
+			return m, nil
+		}
 		if m.editing {
 			return m.editColumns(key)
 		}
@@ -76,6 +94,11 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch key {
+		case "p":
+			if !m.detail && m.periods != nil {
+				m.overview = true
+				m.scroll = 0
+			}
 		case "m":
 			if len(m.rows) > 0 {
 				m.showingModels = true
@@ -122,21 +145,25 @@ func (m menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.pos++
 			}
 		case "tab", "right", "left":
-			delta := 1
-			if k.String() == "left" {
-				delta = -1
-			}
-			m.tab = (m.tab + delta + len(sources)) % len(sources)
-			m.pos, m.detail, m.rows = 0, false, nil
-			for _, r := range m.all {
-				if m.tab == 0 || r.Source == sources[m.tab] {
-					m.rows = append(m.rows, r)
-				}
-			}
-			m.reorder()
+			m.switchSource(key)
 		}
 	}
 	return m, nil
+}
+
+func (m *menu) switchSource(key string) {
+	delta := 1
+	if key == "left" {
+		delta = -1
+	}
+	m.tab = (m.tab + delta + len(sources)) % len(sources)
+	m.pos, m.detail, m.rows = 0, false, nil
+	for _, r := range m.all {
+		if m.tab == 0 || r.Source == sources[m.tab] {
+			m.rows = append(m.rows, r)
+		}
+	}
+	m.reorder()
 }
 
 func tokens(n int64) string {
@@ -218,6 +245,9 @@ func (m menu) render() string {
 	if m.width < 48 || m.height < 12 {
 		return "请将终端放大到 48×12 以上 · q 退出"
 	}
+	if m.overview {
+		return m.renderPeriods()
+	}
 	if m.editing {
 		return m.columnMenu()
 	}
@@ -297,7 +327,7 @@ func (m menu) render() string {
 		} else if len(m.rows) == 0 {
 			lines = append(lines, "当前来源暂无会话，按 Tab 切换来源")
 		}
-		lines = append(lines, "c 列设置   m 会话模型   s 排序   r 反转", "↑↓选择   Tab来源   Enter详情   q退出")
+		lines = append(lines, "p 汇总   c 列设置   m 模型   s 排序   r 反转", "↑↓选择   Tab来源   Enter详情   q退出")
 	}
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")

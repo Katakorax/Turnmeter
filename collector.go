@@ -100,6 +100,7 @@ type sessionSummary struct {
 }
 
 type collector struct {
+	periods *periodReport
 	groups  map[sessionKey]*sessionSummary
 	rows    []*sessionSummary
 	seen    map[string]bool
@@ -255,6 +256,10 @@ func (c *collector) record(r Record, key string) error {
 	}
 	c.seen[id] = true
 	c.summary.add(r)
+	t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
+	if c.periods != nil {
+		c.periods.add(r, t, src == "grok" && key == "snapshot")
+	}
 	if c.groups != nil {
 		row := c.group(src, session)
 		row.add(r)
@@ -263,7 +268,6 @@ func (c *collector) record(r Record, key string) error {
 		} else {
 			row.addModelSample(r)
 		}
-		t, _ := time.Parse(time.RFC3339Nano, r.Timestamp)
 		row.observe(t, "")
 		if r.TTFT != nil {
 			row.samples = append(row.samples, *r.TTFT)
