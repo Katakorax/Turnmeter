@@ -1,0 +1,7 @@
+# Local builds and exported usage snapshots
+/usage-record
+/usage-record.exe
+/*.jsonl
+/usage.json
+/coverage.out
+.DS_Store
