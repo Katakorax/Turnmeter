@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,7 +20,7 @@ func (m menu) maxScroll() int { return max(0, len(periodLabels)-max(1, m.height-
 func (m menu) renderPeriods() string {
 	p := m.periods
 	source := sources[m.tab]
-	tabs := []string{"全部", "Codex", "Kimi", "Grok"}
+	tabs := slices.Clone(sourceTabs)
 	tabs[m.tab] = "[" + tabs[m.tab] + "]"
 	width := min(20, (m.width-12)/3)
 	row := func(label string, values [3]string) string {

@@ -17,7 +17,7 @@ type column struct {
 }
 
 var catalog = []column{
-	{"source", "来源", 5, 48},
+	{"source", "来源", 6, 48},
 	{"project", "项目/会话", 10, 48},
 	{"model", "模型", 22, 136},
 	{"last", "最近活跃", 11, 48},

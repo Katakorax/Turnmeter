@@ -11,7 +11,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-var sources = []string{"", "codex", "kimi", "grok"}
+var sources = []string{"", "codex", "kimi", "grok", "claude"}
+var sourceTabs = []string{"全部", "Codex", "Kimi", "Grok", "Claude"}
 
 type menu struct {
 	columnState
@@ -277,7 +278,7 @@ func (m menu) render() string {
 		}
 		return strings.Join(append(lines, "", "↑↓ 选择   Enter 确认   Esc 返回"), "\n")
 	}
-	tabs := []string{"全部", "Codex", "Kimi", "Grok"}
+	tabs := slices.Clone(sourceTabs)
 	tabs[m.tab] = "[" + tabs[m.tab] + "]"
 	header := fmt.Sprintf("\033[1;36mUsage Record\033[0m   %s   %d 会话", strings.Join(tabs, "  "), len(m.rows))
 	lines := []string{header}

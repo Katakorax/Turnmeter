@@ -1,6 +1,6 @@
 # usage-record
 
-在终端里按会话查看 Codex、Kimi Code 和 Grok Build 的 Token 用量、缓存命中率和首 Token 延迟（TTFT）。程序只读本地会话日志，运行时无需代理或网络，也无需修改 gateway。
+在终端里按会话查看 Codex、Kimi Code、Grok Build 和 Claude Code 的 Token 用量、缓存命中率和首 Token 延迟（TTFT）。程序只读本地会话日志，运行时无需代理或网络，也无需修改 gateway。
 
 ## 快速开始
 
@@ -16,7 +16,7 @@ mise exec -- go build -o usage-record .
 
 | 按键 | 操作 |
 | --- | --- |
-| Tab 或 ← → | 切换全部、Codex、Kimi、Grok |
+| Tab 或 ← → | 切换全部、Codex、Kimi、Grok、Claude |
 | ↑ ↓ 或 j/k | 选择会话或排序字段 |
 | p | 切换周期汇总与会话列表 |
 | c | 自定义显示列，默认选中“模型”这一项 |
@@ -45,16 +45,17 @@ mise exec -- go build -o usage-record .
 
 ## 扫描和导出
 
-默认扫描 `~/.codex/sessions` 下的 JSONL、`~/.kimi-code/sessions` 下的 `wire.jsonl` 和 `~/.grok/agent-host/sessions` 下的 `usage.json`。三个路径参数都接受目录或单个文件，传空字符串可关闭对应来源。不存在的默认目录会自动跳过。
+默认扫描 `~/.codex/sessions` 下的 JSONL、`~/.kimi-code/sessions` 下的 `wire.jsonl`、`~/.grok/agent-host/sessions` 下的 `usage.json`，以及 `~/.claude/projects` 下的 JSONL。四个路径参数都接受目录或单个文件，传空字符串可关闭对应来源。不存在的默认目录会自动跳过。
 
 ```sh
 ./usage-record                         # 整体汇总
 ./usage-record -by-session             # 每个会话一个对象，输出 JSON 数组
 ./usage-record -by-session -jsonl      # 每行一个会话
 ./usage-record -jsonl > usage.jsonl    # 每行一条用量记录
-./usage-record -kimi '' -grok ''       # 只读 Codex
-./usage-record -codex '' -grok ''      # 只读 Kimi
-./usage-record -codex '' -kimi ''      # 只读 Grok Build
+./usage-record -kimi '' -grok '' -claude ''   # 只读 Codex
+./usage-record -codex '' -grok '' -claude ''  # 只读 Kimi
+./usage-record -codex '' -kimi '' -claude ''  # 只读 Grok Build
+./usage-record -codex '' -kimi '' -grok ''   # 只读 Claude Code
 ```
 
 每次启动全量扫描，重新启动可刷新菜单。导出时请覆盖旧快照，输出文件放在扫描目录外。明细包含会话标识和事件时间，不输出消息正文。活动文件尾部的不完整 JSON 会计入 `invalid_lines`，下次扫描重读。单行上限为 128 MiB。
@@ -65,7 +66,7 @@ mise exec -- go build -o usage-record .
 
 - Codex 使用当前轮次最近的 `turn_context.payload.model`。自动路由时，只能确认客户端记录的模型名。
 - Kimi 使用同一步骤内唯一的 `usage.record`，要求 Agent 和四项 Token 数均与 `step.end` 一致。忽略会话级汇总。计量和 TTFT 仍取自 `step.end`。
-- Codex 和 Kimi 的 `model_calls` 按去重后的用量记录数估算，Grok Build 使用客户端提供的调用次数。
+- Codex、Kimi 和 Claude Code 的 `model_calls` 按去重后的用量记录数估算，Grok Build 使用客户端提供的调用次数。
 
 ## Grok Build
 
@@ -73,11 +74,19 @@ mise exec -- go build -o usage-record .
 
 逐轮和按会话导出包含可用的模型名、`model_calls`、`turn_count` 和分模型用量 `model_usage`。一轮可能调用模型多次。历史用量文件没有 TTFT，显示为 —。不读取旧版 Cursor 数据，也不连接账户接口。
 
+## Claude Code
+
+`-claude` 默认读取 `~/.claude/projects`，也可指向单个 JSONL。递归扫描 `*.jsonl`，包括 `<session>/subagents/*.jsonl`。只采用 `type` 为 `assistant` 且带 `message.usage` 的行。同一 API 响应会按内容块重复写入，用量相同；以 `sessionId`、`message.id` 和 `requestId` 去重，缺少 `requestId` 时用 `uuid`，只计一次。跳过模型名 `<synthetic>` 和各项均为零的用量。不读取、不输出消息正文，也不写入 `~/.claude`。
+
+映射：`cached_input_tokens` 取 `cache_read_input_tokens`，`cache_write_input_tokens` 取 `cache_creation_input_tokens`，`input_tokens` 为 `input_tokens`、`cache_creation_input_tokens` 与 `cache_read_input_tokens` 之和，`output_tokens` 取 `output_tokens`。`reasoning_output_tokens` 仅在存在 `usage.output_tokens_details.thinking_tokens` 时取值，且不加入输出。`model` 取 `message.model`，`timestamp` 取该行时间，TTFT 为 null。
+
+会话 ID 用 `sessionId`，缺失时用文件名。子 Agent 与 `isSidechain` 行并入同一 `sessionId`。`project` 是 `cwd` 的最后一级。`started_at` 和 `last_activity_at` 取 `user` 与 `assistant` 事件的时间。`model_usage` 与 `model_calls` 与 Codex 相同，按去重后的记录累计。文件尾部不完整的一行计入 `invalid_lines`。
+
 ## 会话时间与项目
 
 分组输出中，`started_at` 和 `last_activity_at` 是日志中识别出的最早和最晚有效事件时间，包括 Codex 会话初始化、对话、工具活动及去重后的用量记录。`duration_ms` 是首尾跨度，包含闲置时间。只有一个时间点时跨度为零，完全缺失时为 `null`。后台快照不会延长会话。
 
-`project` 仅输出工作目录的最后一级名称。Codex 从会话元数据或轮次上下文读取工作目录，Kimi 优先读取同一会话的 `state.json` 中的 `cwd`，缺失时使用事件流中的工作区信息。
+`project` 仅输出工作目录的最后一级名称。Codex 从会话元数据或轮次上下文读取工作目录，Kimi 优先读取同一会话的 `state.json` 中的 `cwd`，缺失时使用事件流中的工作区信息。Claude Code 使用 `user` 或 `assistant` 行上的 `cwd`。
 
 ## 口径
 
@@ -88,11 +97,12 @@ mise exec -- go build -o usage-record .
 
 - Codex 读取 event_msg.token_count 的 last_token_usage，以会话 ID 和 total_token_usage 的各项计数去重。缺失任一组计数时跳过。仅有累计快照时无法还原期间所有请求。不同会话复制的历史可能重复计入。
 - Kimi Code 读取 step.end，以会话、agent 和 messageId（缺失时用 uuid）去重。输入为 inputOther、inputCacheRead、inputCacheCreation 之和。
+- Claude Code 读取 assistant 行的 message.usage，以 sessionId、message.id 与 requestId（缺失时用 uuid）去重。输入为 input_tokens、cache_creation_input_tokens、cache_read_input_tokens 之和。推理 Token 只取 thinking_tokens。
 - input_tokens 包含缓存读取和写入。cache_hit_rate 为总读取量除以总输入量，范围 0 到 1，分母为零时为 null。reasoning_output_tokens 只累计明确提供的值，不重复加到 output_tokens。
-- TTFT 取 Kimi 的 llmFirstTokenLatencyMs。Codex 缺少此项，明细返回 null，均值仅计入有值的样本。timestamp 是日志事件时间。
+- TTFT 取 Kimi 的 llmFirstTokenLatencyMs。Codex、Grok Build 和 Claude Code 缺少此项，明细返回 null，均值仅计入有值的样本。timestamp 是日志事件时间。
 - records 表示去重后的用量记录数，无法覆盖没有 usage 的失败请求。结果仅代表本地日志，不可直接视作 gateway 账单。
 
-分组时，Codex 使用 session_meta.id，缺失时使用文件名。Kimi 同一会话的主 Agent 和子 Agent 各自去重后合并。每组独立计算缓存命中率和 TTFT 均值。
+分组时，Codex 使用 session_meta.id，缺失时使用文件名。Kimi 同一会话的主 Agent 和子 Agent 各自去重后合并。Claude Code 的子 Agent 与 sidechain 并入 sessionId。每组独立计算缓存命中率和 TTFT 均值。
 
 ## 开发检查
 

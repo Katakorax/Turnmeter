@@ -312,6 +312,12 @@ func (c *collector) walk(src, root string) error {
 			}
 			return nil
 		}
+		if src == "claude" {
+			if d.Type().IsRegular() && strings.HasSuffix(path, ".jsonl") {
+				return c.readClaude(path, strings.TrimSuffix(d.Name(), ".jsonl"))
+			}
+			return nil
+		}
 		if !d.Type().IsRegular() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
